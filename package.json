@@ -1,0 +1,4 @@
+{"name":"sled-game","private":true,"type":"module",
+"scripts":{"dev":"vite --host","build":"tsc && vite build"},
+"dependencies":{"three":"0.169.0"},
+"devDependencies":{"@types/three":"0.169.0","typescript":"~5.6.3","vite":"^6.3.5"}}
