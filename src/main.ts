@@ -77,7 +77,7 @@ let ti = 0;
 
 let state: 'menu' | 'play' | 'pause' | 'over' = 'menu';
 let hp = 0, dist = 0, bonus = 0, speed = 0, boost = 0, invuln = 0, shake = 0, best = 0, runs = 0;
-let y = 0, vy = 0, vx = 0, momentum = 0, air = false, angle = 0, holdSpin = false, targetX = 0;
+let y = 0, vy = 0, vx = 0, momentum = 0, air = false, angle = 0, trickDown = false, targetX = 0;
 const keys = new Set<string>();
 const score = () => Math.floor(dist + bonus);
 function pop(text: string) {
@@ -97,7 +97,7 @@ function start() {
     for (nextZ = -35; nextZ > -C.spawn.far; nextZ -= C.spawn.row) row(nextZ);
     nextZ += C.spawn.row;
   }
-  keys.clear(); holdSpin = false; state = 'play'; $('screen').hidden = true;
+  keys.clear(); trickDown = false; state = 'play'; $('screen').hidden = true;
 }
 function finish() {
   state = 'over';
@@ -113,21 +113,24 @@ function land() {
   const spins = Math.round(Math.abs(angle) / turn);
   if (off > C.jump.tolerance) damage(C.hp.badLanding);
   else if (spins > 0) { bonus += spins * C.jump.trickPoints; boost = C.speed.boostTime; pop(`Трюк! +${spins * C.jump.trickPoints}`); }
-  angle = 0; holdSpin = false; targetX = sled.position.x;
+  angle = 0;
 }
 
-// управление: палец ведёт санки, новое касание в прыжке крутит их
-let dragX: number | null = null;
-addEventListener('pointerdown', e => { dragX = e.clientX; if (air && y - height(sled.position.x, dist) > 0.5) holdSpin = true; });
+// управление: один палец рулит, кнопка «Крутить» работает вторым
+let dragX: number | null = null, dragId = -1;
+addEventListener('pointerdown', e => { if (e.target !== $('trick')) { dragX = e.clientX; dragId = e.pointerId; } });
 addEventListener('pointermove', e => {
-  if (dragX === null) return;
-  if (!holdSpin) targetX += (e.clientX - dragX) / innerWidth * C.steer.halfWidth * 2 * C.steer.dragFactor;
-  targetX = THREE.MathUtils.clamp(targetX, -C.steer.halfWidth, C.steer.halfWidth);
+  if (dragX === null || e.pointerId !== dragId) return;
+  targetX = THREE.MathUtils.clamp(targetX + (e.clientX - dragX) / innerWidth * C.steer.halfWidth * 2 * C.steer.dragFactor, -C.steer.halfWidth, C.steer.halfWidth);
   dragX = e.clientX;
 });
-for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { dragX = null; holdSpin = false; });
-addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) { keys.add(e.key); if (air && !e.repeat && y - height(sled.position.x, dist) > 0.5) holdSpin = true; } });
-addEventListener('keyup', e => { keys.delete(e.key); if (!keys.size) holdSpin = false; });
+for (const ev of ['pointerup', 'pointercancel'] as const) addEventListener(ev, e => { if (e.pointerId === dragId) dragX = null; });
+$('trick').addEventListener('pointerdown', e => { $('trick').setPointerCapture(e.pointerId); trickDown = true; });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('trick').addEventListener(ev, () => trickDown = false);
+$('trick').addEventListener('contextmenu', e => e.preventDefault());
+const isTrick = (k: string) => k === ' ' || k === 'ArrowUp';
+addEventListener('keydown', e => { if (isTrick(e.key)) trickDown = true; else if (e.key.startsWith('Arrow')) keys.add(e.key); });
+addEventListener('keyup', e => { if (isTrick(e.key)) trickDown = false; else keys.delete(e.key); });
 $('play').onclick = start;
 $('share').onclick = () => share(`Мой результат в «Санках с горы»: ${score()} очков. Побьёшь?`);
 
@@ -140,7 +143,7 @@ function update(dt: number) {
   const step = v * dt;
   dist += step;
   const w = C.steer.halfWidth;
-  if (!holdSpin) targetX = THREE.MathUtils.clamp(targetX + (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))) * C.steer.max * dt, -w, w);
+  targetX = THREE.MathUtils.clamp(targetX + (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))) * C.steer.max * dt, -w, w);
   // инерция и занос в виражах
   if (!air) {
     const curve = bend(dist + 1) - 2 * bend(dist) + bend(dist - 1);
@@ -152,9 +155,13 @@ function update(dt: number) {
   const g = height(sled.position.x, dist);
   const free = y + (vy - C.jump.gravity * dt) * dt; // где были бы санки без опоры
   if (air) {
-    vy -= C.jump.gravity * dt; y = free; if (holdSpin) angle += C.jump.spin * dt;
+    vy -= C.jump.gravity * dt; y = free; if (trickDown && y - g > 0.3) angle += C.jump.spin * dt;
+    else { // помощь: отпустил кнопку, и санки сами доворачиваются до ближайшего положения
+      const turn = Math.PI * 2, goal = Math.round(angle / turn) * turn, max = C.jump.spin * dt;
+      angle += THREE.MathUtils.clamp(goal - angle, -max, max);
+    }
     if (y <= g) { shake = Math.min(0.35, Math.abs(vy) * 0.02); y = g; vy = 0; land(); }
-  } else if (free > g + 0.004) { air = true; holdSpin = false; y = free; vy -= C.jump.gravity * dt; } // гребень
+  } else if (free > g + 0.004) { air = true; y = free; vy -= C.jump.gravity * dt; } // гребень
   else { vy = (g - y) / dt; y = g; }
   sled.position.y = y;
   sled.rotation.set(air ? 0 : Math.atan(slope(sled.position.x, dist)), air ? angle : -vx * 0.05, -vx * 0.02, 'YXZ');
@@ -166,7 +173,7 @@ function update(dt: number) {
     if (!p.on) continue;
     const z = dist - p.d, reach = p.kind === 'ramp' ? 2.3 : 1.4;
     if (y - height(sled.position.x, dist) < 1 && Math.abs(z) < 1.2 && Math.abs(p.x - sled.position.x) < reach) {
-      if (p.kind === 'ramp') { if (!air) { air = true; vy = C.jump.velocity; holdSpin = false; } }
+      if (p.kind === 'ramp') { if (!air) { air = true; vy = C.jump.velocity; } }
       else if (p.kind === 'medkit') { hp = Math.min(C.hp.max, hp + C.hp.medkit); pop(`+${C.hp.medkit}`); p.on = p.mesh.visible = false; }
       else if (invuln <= 0) { momentum = -6; damage(C.hp[p.kind]); }
     }
@@ -207,6 +214,7 @@ renderer.setAnimationLoop(() => {
   const fov = 65 + (state === 'play' ? THREE.MathUtils.clamp(speed + momentum - C.speed.start, 0, 20) * 0.7 + (boost > 0 ? 8 : 0) : 0);
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   if (state === 'menu') sled.position.y = cy;
+  $('trick').classList.toggle('ready', air);
   $('score').textContent = String(score());
   $('best').textContent = `Рекорд ${best}`;
   (document.querySelector('#hp i') as HTMLElement).style.width = `${hp}%`;
