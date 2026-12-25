@@ -77,7 +77,7 @@ let ti = 0;
 
 let state: 'menu' | 'play' | 'pause' | 'over' = 'menu';
 let hp = 0, dist = 0, bonus = 0, speed = 0, boost = 0, invuln = 0, shake = 0, best = 0, runs = 0;
-let y = 0, vy = 0, vx = 0, momentum = 0, air = false, angle = 0, trickDown = false, targetX = 0;
+let y = 0, vy = 0, vx = 0, momentum = 0, air = false, angle = 0, targetX = 0;
 const keys = new Set<string>();
 const score = () => Math.floor(dist + bonus);
 function pop(text: string) {
@@ -97,7 +97,7 @@ function start() {
     for (nextZ = -35; nextZ > -C.spawn.far; nextZ -= C.spawn.row) row(nextZ);
     nextZ += C.spawn.row;
   }
-  keys.clear(); trickDown = false; state = 'play'; $('screen').hidden = true;
+  keys.clear(); state = 'play'; $('screen').hidden = true;
 }
 function finish() {
   state = 'over';
@@ -113,24 +113,24 @@ function land() {
   const spins = Math.round(Math.abs(angle) / turn);
   if (off > C.jump.tolerance) damage(C.hp.badLanding);
   else if (spins > 0) { bonus += spins * C.jump.trickPoints; boost = C.speed.boostTime; pop(`Трюк! +${spins * C.jump.trickPoints}`); }
-  angle = 0;
+  angle = 0; targetX = sled.position.x;
 }
 
-// управление: один палец рулит, кнопка «Крутить» работает вторым
-let dragX: number | null = null, dragId = -1;
-addEventListener('pointerdown', e => { if (e.target !== $('trick')) { dragX = e.clientX; dragId = e.pointerId; } });
+// управление одним пальцем: на земле он рулит, в прыжке крутит
+let dragX: number | null = null, lastMove = 0;
+const flying = () => air && y - height(sled.position.x, dist) > 0.3;
+addEventListener('pointerdown', e => { if (e.isPrimary) dragX = e.clientX; });
 addEventListener('pointermove', e => {
-  if (dragX === null || e.pointerId !== dragId) return;
-  targetX = THREE.MathUtils.clamp(targetX + (e.clientX - dragX) / innerWidth * C.steer.halfWidth * 2 * C.steer.dragFactor, -C.steer.halfWidth, C.steer.halfWidth);
+  if (dragX === null || !e.isPrimary) return;
+  const part = (e.clientX - dragX) / innerWidth;
   dragX = e.clientX;
+  if (state !== 'play') return;
+  if (flying()) { angle -= part * Math.PI * 2 * C.jump.turnsPerScreen; lastMove = performance.now(); }
+  else targetX = THREE.MathUtils.clamp(targetX + part * C.steer.halfWidth * 2 * C.steer.dragFactor, -C.steer.halfWidth, C.steer.halfWidth);
 });
-for (const ev of ['pointerup', 'pointercancel'] as const) addEventListener(ev, e => { if (e.pointerId === dragId) dragX = null; });
-$('trick').addEventListener('pointerdown', e => { $('trick').setPointerCapture(e.pointerId); trickDown = true; });
-for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('trick').addEventListener(ev, () => trickDown = false);
-$('trick').addEventListener('contextmenu', e => e.preventDefault());
-const isTrick = (k: string) => k === ' ' || k === 'ArrowUp';
-addEventListener('keydown', e => { if (isTrick(e.key)) trickDown = true; else if (e.key.startsWith('Arrow')) keys.add(e.key); });
-addEventListener('keyup', e => { if (isTrick(e.key)) trickDown = false; else keys.delete(e.key); });
+for (const ev of ['pointerup', 'pointercancel'] as const) addEventListener(ev, e => { if (e.isPrimary) { dragX = null; lastMove = 0; } });
+addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) keys.add(e.key); });
+addEventListener('keyup', e => keys.delete(e.key));
 $('play').onclick = start;
 $('share').onclick = () => share(`Мой результат в «Санках с горы»: ${score()} очков. Побьёшь?`);
 
@@ -143,7 +143,7 @@ function update(dt: number) {
   const step = v * dt;
   dist += step;
   const w = C.steer.halfWidth;
-  targetX = THREE.MathUtils.clamp(targetX + (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))) * C.steer.max * dt, -w, w);
+  if (!air) targetX = THREE.MathUtils.clamp(targetX + (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))) * C.steer.max * dt, -w, w);
   // инерция и занос в виражах
   if (!air) {
     const curve = bend(dist + 1) - 2 * bend(dist) + bend(dist - 1);
@@ -155,8 +155,9 @@ function update(dt: number) {
   const g = height(sled.position.x, dist);
   const free = y + (vy - C.jump.gravity * dt) * dt; // где были бы санки без опоры
   if (air) {
-    vy -= C.jump.gravity * dt; y = free; if (trickDown && y - g > 0.3) angle += C.jump.spin * dt;
-    else { // помощь: отпустил кнопку, и санки сами доворачиваются до ближайшего положения
+    vy -= C.jump.gravity * dt; y = free; const key = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
+    if (key && flying()) angle -= key * C.jump.spin * dt;
+    else if (performance.now() - lastMove > 150) { // палец остановился: санки доворачиваются сами
       const turn = Math.PI * 2, goal = Math.round(angle / turn) * turn, max = C.jump.spin * dt;
       angle += THREE.MathUtils.clamp(goal - angle, -max, max);
     }
@@ -214,7 +215,6 @@ renderer.setAnimationLoop(() => {
   const fov = 65 + (state === 'play' ? THREE.MathUtils.clamp(speed + momentum - C.speed.start, 0, 20) * 0.7 + (boost > 0 ? 8 : 0) : 0);
   camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
   if (state === 'menu') sled.position.y = cy;
-  $('trick').classList.toggle('ready', air);
   $('score').textContent = String(score());
   $('best').textContent = `Рекорд ${best}`;
   (document.querySelector('#hp i') as HTMLElement).style.width = `${hp}%`;

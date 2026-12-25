@@ -12,5 +12,3 @@ button{font:800 22px system-ui,sans-serif;padding:14px 0;width:220px;border:0;bo
 #share{background:#2586e8;box-shadow:0 5px 0 #145a9e}
 .pop{position:fixed;left:0;right:0;top:35%;text-align:center;font-size:34px;font-weight:900;color:#ff5a36;text-shadow:0 2px 0 #fff;pointer-events:none;animation:up .9s forwards}
 @keyframes up{to{transform:translateY(-70px);opacity:0}}
-#trick{position:fixed;right:16px;bottom:calc(var(--tg-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)) + 24px);width:104px;height:104px;border-radius:50%;font-size:18px;touch-action:none;opacity:.45}
-#trick.ready{opacity:1}
